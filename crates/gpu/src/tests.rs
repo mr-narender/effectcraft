@@ -28,6 +28,7 @@ use crate::Gpu;
 
 mod adjust;
 mod adv3d;
+mod command_budget;
 mod deferred;
 mod deferred_jobs;
 mod footage_share;
@@ -998,6 +999,9 @@ fn effect_chains_and_mixed_stacks() {
 
 #[test]
 fn registry_badges_match_the_gpu_implementation() {
+    for id in effectcraft_effects::gpu_ids::GROUPS.iter().copied().flatten() {
+        assert!(effectcraft_effects::registry().iter().any(|s| s.id == *id), "{id}: GPU id is not a registered effect");
+    }
     for s in effectcraft_effects::registry() {
         let implemented = crate::effects::supports(s.id);
         assert_eq!(s.gpu, implemented, "{}: registry gpu = {}, GPU implementation = {implemented}", s.id, s.gpu);
