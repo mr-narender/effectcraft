@@ -8,17 +8,11 @@ use effectcraft_raster::gaussian_blur;
 use rayon::prelude::*;
 
 use crate::util::{Plane, dist_to_poly, gauss_plane, layer_or_self, lerp4, morph_frac, point_in_poly, premul, smoothstep, unpremul};
-use crate::{Buf, EffectCtx, EffectSpec, num, p, popup, slider};
+use crate::{Buf, EffectCtx, EffectSpec, num, p, pct, popup, slider};
 
 fn spec(id: &'static str, name: &'static str, params: Vec<crate::ParamSpec>, render: crate::RenderFn) -> EffectSpec {
     EffectSpec { id, name, category: "Keying", params, render, gpu: false, float: true }
 }
-
-fn pct() -> ParamUi {
-    slider(0.0, 100.0, 0.0, 100.0, 1)
-}
-
-// ---------------------------------------------------------------- Difference Matte
 
 fn difference_matte(ctx: &EffectCtx, mut b: Buf) -> Buf {
     let view = ctx.params.e("view");
@@ -55,7 +49,7 @@ fn difference_matte(ctx: &EffectCtx, mut b: Buf) -> Buf {
     b
 }
 
-// ---------------------------------------------------------------- Inner/Outer Key
+// Inner/Outer Key
 
 fn mask_options() -> ParamUi {
     popup(&["None", "Mask 1", "Mask 2", "Mask 3", "Mask 4", "Mask 5", "Mask 6", "Mask 7", "Mask 8", "Mask 9", "Mask 10"])
@@ -275,8 +269,6 @@ fn inner_outer_key(ctx: &EffectCtx, mut b: Buf) -> Buf {
     b
 }
 
-// ---------------------------------------------------------------- Unmult
-
 /// Turns a black (or white) background into transparency. Alpha ramps up from the level (Black
 /// Level: on the brightest channel; White Level: on the darkest channel, mirrored) over a
 /// transition whose width is Softness (0 % = hard cutoff at the level, 100 % = the whole
@@ -317,7 +309,7 @@ fn unmult(ctx: &EffectCtx, mut b: Buf) -> Buf {
     b
 }
 
-// ---------------------------------------------------------------- CC Simple Wire Removal
+// Line Removal
 
 fn wire_removal(ctx: &EffectCtx, mut b: Buf) -> Buf {
     let pa = ctx.params.v2("pointA");
@@ -363,7 +355,9 @@ fn wire_removal(ctx: &EffectCtx, mut b: Buf) -> Buf {
             let (qx, qy) = (x as f64 + 0.5 - ax, y as f64 + 0.5 - ay);
             let d = qx * nx + qy * ny;
             let ad = d.abs();
-            if ad > half + soft_w {
+            // The wire is the segment A to B, not an endless line.
+            let along = qx * tx + qy * ty;
+            if !(0.0..=len).contains(&along) || ad > half + soft_w {
                 continue;
             }
             // Positions just outside the wire on both sides.
@@ -462,7 +456,7 @@ pub fn specs() -> Vec<EffectSpec> {
         ),
         spec(
             "ec.key.ccsimplewireremoval",
-            "CC Simple Wire Removal",
+            "Line Removal",
             vec![
                 p("pointA", "Point A", Value::Vec2([0.25, 0.25]), ParamUi::Point),
                 p("pointB", "Point B", Value::Vec2([0.75, 0.75]), ParamUi::Point),
@@ -578,6 +572,24 @@ mod tests {
             assert!((out.img.get(10, 10)[0] - 0.5).abs() < 0.05, "style {style}: {:?}", out.img.get(10, 10));
             assert_eq!(out.img.get(2, 10), img.get(2, 10));
         }
+    }
+
+    #[test]
+    fn wire_removal_stays_between_a_and_b() {
+        let mut img = Image::filled(20, 20, [0.5, 0.5, 0.5, 1.0]);
+        for y in 0..20 {
+            img.set(10, y, [0.0, 0.0, 0.0, 1.0]);
+        }
+        let out = run_fx(
+            "ec.key.ccsimplewireremoval",
+            &[("pointA", Value::Vec2([10.5, 5.0])), ("pointB", Value::Vec2([10.5, 15.0])), ("removalStyle", Value::Enum(0)), ("thickness", num(3.0))],
+            img.clone(),
+            0.0,
+            EffectEnv::default(),
+        );
+        assert!((out.img.get(10, 10)[0] - 0.5).abs() < 0.05, "inside the segment");
+        assert_eq!(out.img.get(10, 2), img.get(10, 2), "before A");
+        assert_eq!(out.img.get(10, 18), img.get(10, 18), "after B");
     }
 
     #[test]
