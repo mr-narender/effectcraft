@@ -59,7 +59,11 @@ pub(crate) fn run_engine(app: &mut EffectcraftApp, ctx: &egui::Context, id: &str
     let copies = app.session.copies;
     let mut r = app.session.execute(id, params).map_err(|e| e.to_string());
     if let Err(e) = &r {
-        app.ui.status = e.clone();
+        let message = e.clone();
+        app.ui.status = message.clone();
+        if id == "layer.applyTextPreset" {
+            app.push_error_toast(crate::ErrorToast::new([message.as_str()], Some(&message)));
+        }
     }
     // A Cut that copied and then refused still replaces the system clipboard: SVG left on it would
     // win over what was just copied at the next Paste.
@@ -69,6 +73,18 @@ pub(crate) fn run_engine(app: &mut EffectcraftApp, ctx: &egui::Context, id: &str
     }
     if let Ok(result) = &r {
         app.report_import_errors(id, result);
+        if matches!(id, "paths.pointsFollowNulls" | "layer.create")
+            && let Some(warning) = result["warnings"][0].as_str()
+        {
+            app.say(ctx, crate::i18n::tr(warning).to_string());
+        }
+        if id == "layer.applyTextPreset"
+            && let Some(message) = result.get("warnings").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).next()
+        {
+            let message = message.to_string();
+            app.ui.status = message.clone();
+            app.push_error_toast(crate::ErrorToast::new([message.as_str()], Some(&message)));
+        }
     }
     // Frontend events below may show the Home screen again (Help ▸ In-App Tutorials).
     leave_home_if_opened(app, before, r.is_ok());
@@ -924,13 +940,15 @@ fn run_with_picked(app: &mut EffectcraftApp, id: &str, key: &str, params: &Value
         p.insert("background".into(), Value::Bool(true));
     }
     // Photoshop files ask how to import them first; numbered stills whether to import them as an
-    // image sequence. Not while the losses prompt of an After Effects project picked with them
-    // shows: one dialog at a time, so they import with the defaults.
+    // image sequence, and to replace footage with one (#5198). Not while the losses prompt of an
+    // After Effects project picked with them shows: one dialog at a time, so they import with the
+    // defaults.
     let picked = Value::Object(p.clone());
     let asking = crate::panels::aep_losses::asking(app);
     if !asking
         && (id == "file.import" && crate::panels::dialogs::open_form(app, id, &picked)
-            || matches!(id, "file.import" | "file.importMultiple") && crate::panels::forms::open_import_sequence(app, &picked))
+            || matches!(id, "file.import" | "file.importMultiple") && crate::panels::forms::open_import_sequence(app, &picked)
+            || id == "file.replaceFootage" && crate::panels::forms::open_replace_sequence(app, &picked))
     {
         return Ok(json!({"dialog": id}));
     }
